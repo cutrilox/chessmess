@@ -1081,6 +1081,7 @@ function finishTurn(){
   if(NP>20&&!G.over&&isBot(G.turn)&&(G.rc=(G.rc||0)+1)%12)schedule();else{render();schedule();}
 }
 async function commit(m){
+  if(G.online&&!isBot(G.turn)&&typeof netSend==='function')netSend(m);
   if(X.on&&typeof spareCheck==='function'&&m.caps.some(([r,c])=>{const q=G.b[IX(r,c)];return q&&q.vul;})){
     const tk=G.tok;X.lock=true;let go=true;
     try{go=await spareCheck(m);}catch(e){console.error(e);go=true;}
@@ -1089,7 +1090,6 @@ async function commit(m){
     if(G.tok!==tk&&!isBot(G.turn))return;
   }
   const mover=G.turn,t0=G.tok;
-  if(G.online&&!isBot(G.turn)&&typeof netSend==='function')netSend(m);
   if(!X.on)G.hist.push({b:G.b,turn:G.turn,log:G.log.slice(),cap:G.cap.map(a=>a.slice()),last:G.last,alive:G.alive.slice(),round:G.round,zone:ZONE,zn:ZONE_NEXT});
   G.anim=true;G.tip=null;if(X.on)X.lock=true;
   G.sel=null;G.pending=null;G.note='';G.busy=false;
@@ -1281,9 +1281,9 @@ $('bPause').onclick=()=>{G.paused=!G.paused;$('bPause').textContent=G.paused?'Re
 $('cSpec').onchange=reset;$('cPsy').onchange=reset;
 $('bBomb').onclick=()=>detonate();
 $('bSnd').onclick=()=>{AN.mute=!AN.mute;$('bSnd').textContent=AN.mute?'🔇 Muted':'🔊 Sound';if(!AN.mute){audio();sfx('pop');}};
-const wantPsy=()=>$('cPsy').checked&&!BR&&!G.online;
+const wantPsy=()=>$('cPsy').checked&&!BR&&(!G.online||NETPSY());
 (function(){const bt=$('psyBtn'),cb=$('cPsy');const sy=()=>{bt.classList.toggle('on',cb.checked);bt.disabled=cb.disabled;bt.setAttribute('aria-pressed',cb.checked?'true':'false')};
-bt.onclick=()=>{if(cb.disabled)return;cb.checked=!cb.checked;cb.dispatchEvent(new Event('change'));sy();try{if(cb.checked&&typeof sfx==='function')sfx('boom')}catch(e){}};
+bt.onclick=()=>{if(cb.disabled||G.online)return;cb.checked=!cb.checked;cb.dispatchEvent(new Event('change'));sy();try{if(cb.checked&&typeof sfx==='function')sfx('boom')}catch(e){}};
 sy();setInterval(sy,250)})();
 $('bUndo').onclick=()=>{
   if(G.online)return;
@@ -1540,7 +1540,17 @@ function lightImpact(r,c){if(!AN_OK())return;ring(r,c,.9,'#fff',380);sparks(r,c,
 const X={trees:[],snaps:[],future:null,kdead:[],on:false,items:[],heal:[],coins:[],coll:[],budget:0,portals:[],giant:null,gt:null,gel:null,peace:0,lock:false,modal:false,ply:0,fxc:{},queue:[],ended:'',start:[],disco:false,cool:0,pp:0,nid:1,soldOut:false};
 let PSY_RATE=0.2;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-const rnd=n=>Math.random()*n|0, chance=p=>Math.random()<p, pick=a=>a[rnd(a.length)];
+// online Psycho: one shared seed, so both devices roll the same dice. VIS = visual-only code (timers), which uses the normal random.
+let NSEED=null,VIS=false,ASKWHO=null;
+const RND=()=>{if(NSEED===null||VIS)return Math.random();if(window.NETTRACE)NETTRACE.push(new Error().stack.split('\n').slice(2,5).map(x=>x.trim().replace(/\(file.*index.html:/,'').slice(0,40)).join(' < ')+' #'+(G.log.length));let t=NSEED=(NSEED+0x6D2B79F5)|0;t=Math.imul(t^t>>>15,t|1);t^=t+Math.imul(t^t>>>7,t|61);return ((t^t>>>14)>>>0)/4294967296;};
+const NETPSY=()=>NSEED!==null;
+const netLater=(f,ms)=>{if(NETPSY())(X.lq=X.lq||[]).push(f);else setTimeout(f,ms);};
+const shuf=a=>{for(let i=a.length-1;i>0;i--){const j=RND()*(i+1)|0;const t=a[i];a[i]=a[j];a[j]=t;}return a;};
+const sortN=(a,key)=>a.map(x=>({x,k:key(x)})).sort((p,q)=>p.k-q.k).map(o=>o.x);
+const isBotX=p=>NETPSY()?false:isBot(p);
+// who decides: 'local', 'remote' (online opponent) or 'bot'
+const netSide=p=>{if(!NETPSY())return isBot(p)?'bot':'local';if(p===G.rseat)return 'remote';if(p===(1-G.rseat))return 'local';return (typeof NET!=='undefined'&&NET.me===0)?'local':'remote';};
+const rnd=n=>RND()*n|0, chance=p=>RND()<p, pick=a=>a[rnd(a.length)];
 const IX=(r,c)=>r*N+c;
 const CHK=['#ff5d8f','#ffd23f','#3fd0ff','#9bff5a','#c77dff','#ff9f43','#2ee59d','#ff6b6b'];
 const GIANT_COL='#9b5de5';
@@ -1660,7 +1670,7 @@ function court(d){
     const el=$('court');X.modal=true;
     el.innerHTML=`<div class="card"><h3>⚖ COURT OF PIECES</h3><p>Defendant: <span class="ib" style="font-size:34px;display:inline-flex">${icoCol(d.p.t,pcol(d.owner))}</span> ${pname(d.owner)}'s ${NAMES[d.p.t]}<br><small>Charge: <b>Tax Evasion</b>. The jury is polling…</small></p><div class="jury">${jur.map((j,i)=>`<div class="jr" id="j${i}"><span class="ib" style="font-size:30px">${icoCol(j.t,j.c)}</span><em>…</em></div>`).join('')}</div><div id="verdict"></div></div>`;
     el.classList.add('on');
-    let g=0;
+    let g=0;const cageN=3+rnd(3);
     jur.forEach((j,i)=>setTimeout(()=>{const e=$('j'+i);if(!e)return;e.querySelector('em').textContent=j.v?'🪢 HANG':'🕊 SPARE';e.classList.add(j.v?'g':'i');if(j.v)g++;},500+i*420));
     setTimeout(()=>{
       const hang=g>=4;
@@ -1670,7 +1680,7 @@ function court(d){
         const cur=G.b[IX(d.r,d.c)];
         if(cur===d.p||(cur&&cur.t===d.p.t&&cur.c===d.p.c)){
           if(hang){const pp=cur;G.b[IX(d.r,d.c)]=null;if(pp.c<NP)G.cap[pp.c].push(pp.t);X.items[IX(d.r,d.c)]={type:'rope',t:16};logX(`🪢 The ${NAMES[d.p.t]} was hanged over the map.`);render();hangAnim(d.r,d.c,pp);}
-          else{cur.cage=3+rnd(3);logX(`🔒 The ${NAMES[d.p.t]} sits in the cage for ${cur.cage} turns.`);}
+          else{cur.cage=cageN;logX(`🔒 The ${NAMES[d.p.t]} sits in the cage for ${cur.cage} turns.`);}
         }else{logX('The defendant escaped before the verdict. Typical.');}
         render();setTimeout(res,300);
       },1700);
@@ -1683,7 +1693,7 @@ const SHOP=()=>[
  {id:'pawn',name:'👑 LEGENDARY Pawn™',price:40,desc:'+0% win rate. Looks expensive.',t:'P'},
  {id:'knight',name:'🐴 Knight of Infinite Value',price:60,desc:'LIMITED TIME. Value is finite.',t:'N'},
  {id:'rook',name:'🏰 Pay-to-Win Rook Bundle',price:90,desc:'(chess is NOT pay-to-win, that\'s the joke)',t:'R'},
- {id:'gacha',name:'🎰 Gacha Pull ×1',price:15,desc:'★5 rate 0.6%. Pity timer: none. Feelings: many.',roll:()=>{const x=Math.random()*100;return x<.6?'Q':x<2.6?'V':x<14?pick(['A','S','L','I']):x<40?pick(['N','B','R']):x<90?pick(['P','O']):'coins';}},
+ {id:'gacha',name:'🎰 Gacha Pull ×1',price:15,desc:'★5 rate 0.6%. Pity timer: none. Feelings: many.',roll:()=>{const x=RND()*100;return x<.6?'Q':x<2.6?'V':x<14?pick(['A','S','L','I']):x<40?pick(['N','B','R']):x<90?pick(['P','O']):'coins';}},
  {id:'gum',name:'🍬 Premium Gum Pack',price:25,desc:'Your visiting piece gets 3 gum shots.',special:'gum'},
  {id:'pass',name:'🎟 Season Pass',price:5,desc:'Unlocks: a title. Nothing else.',special:'pass'}
 ];
@@ -1697,14 +1707,15 @@ function buy(it,mover,actor,dest){
 }
 function openShop(mover,actor,dest){
   X.items[IX(dest[0],dest[1])]=null;
-  if(isBot(mover)){
+  if(netSide(mover)==='remote')return netRemoteShop(mover,dest,v=>{const it=SHOP().find(i=>i.id===v);if(it&&X.coins[mover]>=it.price){buy(it,mover,actor,dest);render();}});
+  if(isBotX(mover)){
     const aff=SHOP().filter(i=>i.price<=X.coins[mover]);
     if(aff.length){const it=pick(aff.filter(i=>i.price>=30).concat(aff));buy(it,mover,actor,dest);say(dest[0],dest[1],'I bought it (pay to win, allegedly).',false,2000);}
     else say(dest[0],dest[1],'Window shopping…',false,1800);
     render();return sleep(900);
   }
   return new Promise(res=>{
-    const el=$('shop');X.modal=true;let msg=pick(PH.shopHi),sec=59;
+    const el=$('shop');X.modal=true;let msg=PH.shopHi[Math.random()*PH.shopHi.length|0],sec=59;
     const draw=()=>{
       el.innerHTML=`<div class="card"><button class="x" id="shopX">✕</button><h3>🏪 ULTRA MEGA SHOP</h3><div class="flash">⚡ FLASH SALE ⚡ ends in 00:${String(sec).padStart(2,'0')}</div><p class="bal">Your balance: <b>${X.coins[mover]}💰</b> <small>${X.coins[mover]<10?'(collect coins in a Budget Run!)':''}</small></p><p class="msg">${msg}</p>
       ${SHOP().map(i=>`<div class="it2"><div><b>${i.name}</b><small>${i.desc}</small></div><button data-id="${i.id}" ${X.coins[mover]<i.price?'disabled':''}>${i.price}💰</button></div>`).join('')}
@@ -1713,13 +1724,13 @@ function openShop(mover,actor,dest){
     };
     draw();el.classList.add('on');
     const tm=setInterval(()=>{sec=sec>1?sec-1:59;const f=el.querySelector('.flash');if(f)f.textContent='⚡ FLASH SALE ⚡ ends in 00:'+String(sec).padStart(2,'0');},1000);
-    const close=()=>{clearInterval(tm);el.classList.remove('on');X.modal=false;el.onclick=null;render();res();};
+    const close=()=>{clearInterval(tm);el.classList.remove('on');X.modal=false;el.onclick=null;if(NETPSY())netAct({close:1});render();res();};
     el.onclick=e=>{
       if(e.target.id==='shopX'||e.target===el){close();return;}
       const b=e.target.closest('button[data-id]');if(!b)return;
       if(b.dataset.id==='gems'){msg='Payment declined by reality. (Nothing was charged. Please enjoy chess responsibly.)';draw();return;}
       const it=SHOP().find(i=>i.id===b.dataset.id);if(!it||X.coins[mover]<it.price)return;
-      msg=buy(it,mover,actor,dest);render();draw();
+      if(NETPSY())netAct({buy:it.id});msg=buy(it,mover,actor,dest);render();draw();
     };
   });
 }
@@ -1744,11 +1755,12 @@ async function ev_giant(){
   if(!spots.length)return;const [r,c]=pick(spots);
   X.giant={r,c,t:pick(['Q','R','B','N','V','L']),steps:14+rnd(10)};
   for(const [a,b] of footprint(r,c)){VOIDS[IX(a,b)]=2;X.items[IX(a,b)]=null;}
-  banner('A GIANT PIECE appeared!','it moves on its own');placeGiant();render();clearTimeout(X.gt);X.gt=setTimeout(giantTick,2600);await sleep(800);
+  banner('A GIANT PIECE appeared!','it moves on its own');placeGiant();render();clearTimeout(X.gt);X.gt=NETPSY()?null:setTimeout(giantTick,2600);await sleep(800);
 }
 function giantTick(){
   const g=X.giant;if(!g)return;
-  if(G.over||X.lock||X.modal||G.paused||document.hidden){X.gt=setTimeout(giantTick,900);return;}
+  if(NETPSY()){if(G.over)return;}
+  else if(G.over||X.lock||X.modal||G.paused||document.hidden){X.gt=setTimeout(giantTick,900);return;}
   const tg=pieces(p=>p.t!=='K'&&p.t!=='D'&&p.c<NP);let best=null,bd=1e9;
   for(const t of tg){const d=Math.abs(t.r-(g.r+.5))+Math.abs(t.c-(g.c+.5));if(d<bd){bd=d;best=t;}}
   let mv=null,md=1e9;
@@ -1756,7 +1768,7 @@ function giantTick(){
     const nr=g.r+dr,nc=g.c+dc,fp=footprint(nr,nc);
     if(!fp.every(([a,b])=>onBoard(a,b)&&VOIDS[IX(a,b)]!==1))continue;
     if(fp.some(([a,b])=>{const p=G.b[IX(a,b)];return p&&(p.t==='K'||p.aura);}))continue;
-    const d=(best?Math.abs(best.r-(nr+.5))+Math.abs(best.c-(nc+.5)):rnd(6))+Math.random()*.8;if(d<md){md=d;mv=[nr,nc];}
+    const d=(best?Math.abs(best.r-(nr+.5))+Math.abs(best.c-(nc+.5)):rnd(6))+RND()*.8;if(d<md){md=d;mv=[nr,nc];}
   }
   g.steps--;
   if(mv){
@@ -1766,7 +1778,7 @@ function giantTick(){
     placeGiant();externalChange();
   }
   if(g.steps<=0){for(const [a,b] of footprint(g.r,g.c))VOIDS[IX(a,b)]=0;X.giant=null;placeGiant();logX('🦖 The giant piece wandered off.');externalChange();return;}
-  X.gt=setTimeout(giantTick,2400+rnd(700));
+  X.gt=NETPSY()?null:setTimeout(giantTick,2400+rnd(700));
 }
 function externalChange(){
   G.sel=null;G.pending=null;
@@ -1817,7 +1829,7 @@ async function pieceUpkeep(mover){
   for(const {p,r,c} of pieces(q=>q.c===mover&&q.bomb)){
     if(chance(.12)){say(r,c,pick(['Oops. It slipped.','Was that the red wire?','Why is it ticking faster?']),false,1400);await sleep(900);p.bomb=false;await boom(r,c,1,'A carried bomb that went off too soon');break;}
   }
-  for(const {p,r,c} of pieces(q=>q.c===mover&&q.bomb&&isBot(mover))){
+  for(const {p,r,c} of pieces(q=>q.c===mover&&q.bomb&&isBotX(mover))){
     let en=0;for(let a=-1;a<=1;a++)for(let b2=-1;b2<=1;b2++){const q=G.b[IX(r+a,c+b2)];if(inb(r+a,c+b2)&&q&&q.c!==mover&&q.t!=='K')en++;}
     if(en>=2||chance(.05)){say(r,c,'Surprise!',false,1200);await boom(r,c,1,'A carried bomb');break;}
   }
@@ -1862,7 +1874,7 @@ async function maybeEvent(){
   if(X.cool>0){X.cool--;return;}
   if(!chance(PSY_RATE))return;
   const FUT_OK=new Set(['voids','tumble','gum','explode','meteor','tornado','sharknado','gym','tree','beer','gamer','lethal','bomb','boulder','racist']);
-  const ok=EVENTS.filter(e=>e[2]()&&(!X.future||FUT_OK.has(e[0])));const tot=ok.reduce((s,e)=>s+e[1],0);let x=Math.random()*tot,ev=ok[0];
+  const ok=EVENTS.filter(e=>e[2]()&&(!X.future||FUT_OK.has(e[0])));const tot=ok.reduce((s,e)=>s+e[1],0);let x=RND()*tot,ev=ok[0];
   for(const e of ok){x-=e[1];if(x<=0){ev=e;break;}}
   X.cool=1;await ev[3]();
 }
@@ -1899,9 +1911,10 @@ async function psyPostMove(mover,m,capPieces){
   X.snaps.push(snapNow(G.turn));if(X.snaps.length>14)X.snaps.shift();
   render();
 }
-async function detonate(){
-  if(!G.sel||X.lock||X.modal||G.over||G.busy)return;
-  const [r,c]=G.sel,p=G.b[IX(r,c)];if(!p||!p.bomb||p.c!==G.turn)return;
+async function detonate(at){
+  if(!(at||G.sel)||X.lock||X.modal||G.over||G.busy)return;
+  const [r,c]=at||G.sel,p=G.b[IX(r,c)];if(!p||!p.bomb||p.c!==G.turn)return;
+  if(!at&&NETPSY())netAct({bomb:[r,c]});
   X.lock=true;G.sel=null;
   try{await boom(r,c,1,'A carried bomb');}catch(e){console.error(e);}
   X.lock=false;finishTurn();
@@ -2036,7 +2049,7 @@ async function ev_sharknado(){
       await A(sk,[{transform:'scale(1)',opacity:1},{transform:'translate(120%,-200%) rotate(300deg) scale(.3)',opacity:0}],{duration:600});sk.remove();sw.remove();})());
   }
   const sharks=total-Math.min(saved,holders.length*2);let ate=0;
-  const spots=cells.slice().sort(()=>Math.random()-.5);
+  const spots=shuf(cells.slice());
   for(let i=0;i<sharks;i++){
     const t=spots[i%spots.length];
     runs.push((async()=>{await wait(i*110+rnd(200));
@@ -2104,7 +2117,7 @@ async function checkerRound(){
     const cur=G.b[IX(ch.r,ch.c)];if(!cur||cur.t!=='D')continue;
     if(cur.bug||cur.as){ // parasites and rogues keep roaming king-style
       if(!targets.length)continue;let best=null,bd=1e9;for(const t of targets){const d=Math.max(Math.abs(t.r-ch.r),Math.abs(t.c-ch.c));if(d<bd){bd=d;best=t;}}
-      let to=null,md=1e9;for(const [a,b] of KDIRS){const rr=ch.r+a,cc=ch.c+b;if(!inb(rr,cc))continue;const q=G.b[IX(rr,cc)];if(q&&!(q.c<NP&&q.t!=='K'&&!q.aura))continue;const d=Math.max(Math.abs(best.r-rr),Math.abs(best.c-cc))+(q?-.5:0)+Math.random()*.4;if(d<md){md=d;to=[rr,cc,q];}}
+      let to=null,md=1e9;for(const [a,b] of KDIRS){const rr=ch.r+a,cc=ch.c+b;if(!inb(rr,cc))continue;const q=G.b[IX(rr,cc)];if(q&&!(q.c<NP&&q.t!=='K'&&!q.aura))continue;const d=Math.max(Math.abs(best.r-rr),Math.abs(best.c-cc))+(q?-.5:0)+RND()*.4;if(d<md){md=d;to=[rr,cc,q];}}
       if(to){const [rr,cc,q]=to;if(q&&q.c<NP)G.cap[q.c].push(q.t);G.b[IX(rr,cc)]=cur;G.b[IX(ch.r,ch.c)]=null;plans.push({p:cur,steps:[{from:[ch.r,ch.c],to:[rr,cc],victim:q,mid:[rr,cc]}]});}
       continue;
     }
@@ -2125,7 +2138,7 @@ async function checkerRound(){
       const opts=[];for(const [a,b] of dirsOf(cur)){const rr=r+a,cc=c+b;if(free(rr,cc))opts.push([rr,cc]);}
       if(opts.length){let best=null,md=1e9;
         const foes=cur.side==='b'?targets.concat(pieces(q=>q.t==='D'&&q.side==='w')):pieces(q=>q.t==='D'&&q.side==='b');
-        for(const [rr,cc] of opts){let d=foes.length?Math.min(...foes.map(t=>Math.max(Math.abs(t.r-rr),Math.abs(t.c-cc)))):0;d+=Math.random()*(cur.side==='w'?2.5:.8);if(d<md){md=d;best=[rr,cc];}}
+        for(const [rr,cc] of opts){let d=foes.length?Math.min(...foes.map(t=>Math.max(Math.abs(t.r-rr),Math.abs(t.c-cc)))):0;d+=RND()*(cur.side==='w'?2.5:.8);if(d<md){md=d;best=[rr,cc];}}
         steps.push({from:[r,c],to:best});r=best[0];c=best[1];}
     }
     if(!steps.length)continue;
@@ -2209,7 +2222,7 @@ async function ev_disco(mega){
   const steps=mega?12:6,drinks=[];
   if(mega){for(let i=0;i<8;i++){const s=place('drink');if(s)drinks.push(s);}render();}
   for(let st=0;st<steps;st++){
-    const all=pieces(()=>true).sort(()=>Math.random()-.5),moves=[];
+    const all=shuf(pieces(()=>true)),moves=[];
     for(const {p,r,c} of all){if(!chance(mega?.9:.7))continue;
       const nbs=KDIRS.map(([a,b])=>[r+a,c+b]).filter(([a,b])=>inb(a,b)&&!G.b[IX(a,b)]&&(!X.items[IX(a,b)]||X.items[IX(a,b)].type==='drink'));
       if(!nbs.length)continue;const [a,b]=pick(nbs);G.b[IX(a,b)]=p;G.b[IX(r,c)]=null;moves.push({p,from:[r,c],to:[a,b]});
@@ -2345,18 +2358,22 @@ function restoreSnap(s){
 // ---------- dialog ----------
 function ask(title,body,opts,o){
   o=o||{};
+  const who=o.who!=null?o.who:ASKWHO!=null?ASKWHO:G.turn,side=NETPSY()&&o.auto==null?netSide(who):'';
+  if(side==='remote')o.remote=true;
   return new Promise(res=>{
     const el=$('dlg');X.modal=true;
-    el.innerHTML=`<div class="card"><h3>${title}</h3><div class="scene" id="scn">${body}</div><div class="opts" id="dopts">${o.auto!=null?'<small style="text-align:center;color:var(--mute)">…deciding…</small>':opts.map((t,i)=>`<button data-i="${i}">${t}</button>`).join('')}</div></div>`;
+    el.innerHTML=`<div class="card"><h3>${title}</h3><div class="scene" id="scn">${body}</div><div class="opts" id="dopts">${o.remote?'<small style="text-align:center;color:var(--mute)">Opponent is choosing…</small>':o.auto!=null?'<small style="text-align:center;color:var(--mute)">…deciding…</small>':opts.map((t,i)=>`<button data-i="${i}">${t}</button>`).join('')}</div></div>`;
     el.classList.add('on');
-    const done=i=>{el.onclick=null;if(!o.keep){el.classList.remove('on');X.modal=false;}else $('dopts').innerHTML='';res(i);};
+    if(side==='local'&&typeof NET!=='undefined')NET.deciding=true;
+    const done=i=>{el.onclick=null;if(side==='local'){NET.deciding=false;netAct({a:i});}if(!o.keep){el.classList.remove('on');X.modal=false;}else $('dopts').innerHTML='';res(i);};
     if(o.auto!=null)setTimeout(()=>done(o.auto),o.wait||2200);
+    else if(o.remote)netWait().then(v=>done(v&&v.a!=null?v.a:0));
     else el.onclick=e=>{const b=e.target.closest('button[data-i]');if(b)done(+b.dataset.i);};
   });
 }
 function dlgClose(){const el=$('dlg');el.classList.remove('on');el.innerHTML='';X.modal=false;}
-const botPick=w=>{let t=w.reduce((a,b)=>a+b,0),x=Math.random()*t;for(let i=0;i<w.length;i++){x-=w[i];if(x<=0)return i;}return 0;};
-const choose=(mover,w,title,body,opts,keep)=>ask(title,body,opts,{auto:isBot(mover)?botPick(w):null,keep});
+const botPick=w=>{let t=w.reduce((a,b)=>a+b,0),x=RND()*t;for(let i=0;i<w.length;i++){x-=w[i];if(x<=0)return i;}return 0;};
+const choose=(mover,w,title,body,opts,keep)=>ask(title,body,opts,{auto:isBotX(mover)?botPick(w):null,keep,who:mover});
 const gIco=(t,col)=>`<span class="ib">${icoCol(t,col)}</span>`;
 // ---------- kings ----------
 function killKing(col){
@@ -2409,7 +2426,7 @@ async function goFuture(){
   X.items=new Array(N*N).fill(null);X.portals=[];X.budget=0;X.peace=0;PEACE=0;
   for(const {r,c} of pieces(p=>p.t==='D'))G.b[IX(r,c)]=null;
   place('tmr');
-  for(const [r,c] of empties()){const x=Math.random();if(x<.28)X.items[IX(r,c)]={type:'vine'};else if(x<.38)X.items[IX(r,c)]={type:'wreck'};}
+  for(const [r,c] of empties()){const x=RND();if(x<.28)X.items[IX(r,c)]={type:'vine'};else if(x<.38)X.items[IX(r,c)]={type:'wreck'};}
   for(let i=0;i<3+NP;i++)spawnBug();
   banner('THE FUTURE','overgrown, ruined... and hungry');sfx('rumble');logX('⏩ The pieces arrived in a post-apocalyptic future. Find the other time machine!');render();await sleep(1000);
 }
@@ -2424,7 +2441,7 @@ async function returnMachine(){
 }
 // ---------- titans ----------
 async function levelUp(p,[r,c]){
-  const opts=[[1,1],[1,-1],[-1,1],[-1,-1]].sort(()=>Math.random()-.5);
+  const opts=shuf([[1,1],[1,-1],[-1,1],[-1,-1]]);
   for(const [fy,fx] of opts){
     const cells=[[r+fy,c],[r,c+fx],[r+fy,c+fx]];
     if(!cells.every(([a,b])=>onBoard(a,b)&&!G.b[IX(a,b)]&&VOIDS[IX(a,b)]===0))continue;
@@ -2491,7 +2508,8 @@ async function ev_gamer(){
   banner('🎧 GAMER PIECE!','it found headphones and is going ranked');sfx('ding');ring(g.r,g.c,1.3,'#7fe0ff',700);
   say(g.r,g.c,'*puts on headphones* Chat, we\'re going ranked. Let me cook.',true,3200);render();await sleep(900);
 }
-function gamerTip(){
+function gamerTip(){const pv=VIS;VIS=true;try{return gamerTip0.apply(this,arguments);}finally{VIS=pv;}}
+function gamerTip0(){
   G.tip=null;if(!X.on||G.over||!G.legal||!G.legal.length||isBot(G.turn))return;
   const gp=pieces(p=>p.gamer>0&&p.c===G.turn)[0];if(!gp)return;
   let m=null;try{m=!G.multi?aiMove(G.b,G.turn,2,0):(NP>4?botMoveFast(G.b,G.turn,0):botMove4(G.b,G.turn,0));}catch(e){}
@@ -2547,7 +2565,7 @@ async function ev_wedding(){
   banner('💍 PROPOSAL!','the king has a question');
   say(k[0],k[1],'My queen... will you marry me?',true,3000);sfx('bell');await sleep(1200);
   fly(SVGS.ring,k,[q.r,q.c],900,{size:.6,arc:1.5,rot:false});await sleep(1100);
-  const x=Math.random();
+  const x=RND();
   if(x<.3){
     say(q.r,q.c,'YES!! A thousand times yes!',true,2600);sfx('cheer');
     const st=document.createElement('div');st.className='stage';st.innerHTML=`<div class="arch">💒</div><div class="cpl">${gIco('K',pcol(WA))}<span class="rg">💍</span>${gIco('Q',pcol(WA))}</div><div class="curt l"></div><div class="curt r"></div>`;$('fx').appendChild(st);
@@ -2825,7 +2843,7 @@ async function dimTick(){
 function dimBotPick(col){
   let best=null,bs=-1e9,bd=null;
   for(const d of X.dims){const ms=dimMoves(d,col),dg=d.type==='ttt'?tttDanger(d):null;
-    for(const m of ms){const p=d.b[dI(d,m.fr,m.fc)];let s=Math.random()*2+m.caps.length*(d.type==='ttt'?3:12);
+    for(const m of ms){const p=d.b[dI(d,m.fr,m.fc)];let s=RND()*2+m.caps.length*(d.type==='ttt'?3:12);
       if(isPortalCell(d,m.tr,m.tc))s+=d.type==='ttt'?9:(p.t==='M'?3:(p.t==='Q'||p.t==='R')?-2:1)+(chance(.3)?4:0);
       if(p.t==='M')s+=(col===0?m.tr:(d.n-1-m.tr))*.3;
       if(dg){if(dg.has(dI(d,m.tr,m.tc)))s-=12;if(dg.has(dI(d,m.fr,m.fc)))s+=7;}
@@ -2837,7 +2855,13 @@ function dimGate(){
   if(!X.dims.length||NP!==2||G.over||X.ended)return false;
   const col=G.turn;
   if(X.dDone[col]||!anyDimMoves(col)){X.dDone[col]=false;X.dWait=false;X.dv=-1;dimTick();return false;}
-  if(isBot(col)){
+  if(netSide(col)==='remote'){
+    X.lock=true;X.dv=-1;render();
+    (async()=>{try{const v=await netWait();if(v&&v.dim)await netDimApply(v.dim,col);}catch(e){console.error(e);}
+      X.dDone[col]=true;X.lock=false;finishTurn();})();
+    return true;
+  }
+  if(isBotX(col)){
     X.lock=true;
     (async()=>{try{await sleep(500);const pk=dimBotPick(col);if(pk)await dimDo(pk.d,pk.m,col);}catch(e){console.error(e);}
       X.dDone[col]=true;X.lock=false;finishTurn();})();
@@ -2850,7 +2874,7 @@ function dimClick(r,c){
   if(!dimHuman())return;const d=dimActive();if(!d)return;const col=G.turn;if(X.dDone[col])return;
   const ms=dimMoves(d,col),p=d.b[dI(d,r,c)];
   const mv=d.sel&&ms.find(m=>m.fr===d.sel[0]&&m.fc===d.sel[1]&&m.tr===r&&m.tc===c);
-  if(mv){d.sel=null;X.lock=true;
+  if(mv){d.sel=null;X.lock=true;if(NETPSY())netAct({dim:{i:X.dims.indexOf(d),fr:mv.fr,fc:mv.fc,tr:mv.tr,tc:mv.tc}});
     (async()=>{try{await dimDo(d,mv,col);}catch(e){console.error(e);}
       X.dDone[col]=true;X.lock=false;
       if(X.dWait){X.dWait=false;X.dv=-1;finishTurn();}
@@ -2919,7 +2943,9 @@ function tttAsk(b,sym,mover){
 async function tttTurn(mover){
   const T=X.ttt;if(!T||X.ended||G.over)return;const k=T.pl.indexOf(mover);if(k<0)return;
   const sym=k===0?'X':'O';
-  const idx=isBot(mover)?tttAI(T.b,sym):await tttAsk(T.b,sym,mover);
+  const sd=netSide(mover);
+  const idx=sd==='bot'?tttAI(T.b,sym):sd==='remote'?((await netWait())||{}).a:await tttAsk(T.b,sym,mover);
+  if(sd==='local'&&NETPSY())netAct({a:idx});
   T.b[idx]=sym;sfx('tick');tttDraw();
   const w=tWin(T.b);
   if(w){await tttResolve(T.pl[w==='X'?0:1],T.pl[w==='X'?1:0]);return;}
@@ -2927,7 +2953,7 @@ async function tttTurn(mover){
 }
 async function tttResolve(winner,loser){
   banner(`${pname(winner)} WINS TIC-TAC-TOE!`,`${pname(loser)} loses 3 pieces`);sfx('rumble');vignette('#ff2020',1400);await sleep(1300);
-  const tg=pieces(p=>p.c===loser&&p.t!=='K'&&p.t!=='D'&&!p.aura&&!p.away&&!p.titan).sort(()=>Math.random()-.5).slice(0,3);
+  const tg=shuf(pieces(p=>p.c===loser&&p.t!=='K'&&p.t!=='D'&&!p.aura&&!p.away&&!p.titan)).slice(0,3);
   for(let i=0;i<tg.length;i++){const {p,r,c}=tg[i];
     if(AN_OK()){
       const pa=posOf(r,c),sym=i%2?'O':'X',g=document.createElement('div');g.className='evilg';g.style.cssText=`position:absolute;width:${150/N}%;z-index:9;left:-20%;top:${pa[1]}%`;
@@ -2978,7 +3004,7 @@ async function swResolve(w){
   banner(w==='X'?'❌ CROSSES WIN!':'⭕ CIRCLES WIN!',w==='X'?'half of all pieces get shot':'every piece doubles');sfx(w==='X'?'bang':'cheer');
   const all=pieces(p=>p.t!=='K'&&p.t!=='D'&&!p.aura&&!p.away);
   if(w==='X'){
-    const sh=all.sort(()=>Math.random()-.5).slice(0,Math.floor(all.length/2));let n=0;
+    const sh=shuf(all).slice(0,Math.floor(all.length/2));let n=0;
     for(let i=0;i<sh.length;i++){const {r,c}=sh[i];setTimeout(()=>{sfx('bang');sparks(r,c,8,'#ffd23f',1);impact(r,c,1.2);},i*60);}
     await sleep(Math.min(1500,sh.length*60+300));
     for(const {r,c} of sh){if(killAt(r,c))n++;}logX(`❌ Crosses won. ${n} pieces were shot, from every team.`);
@@ -3002,7 +3028,7 @@ async function ev_tttdim(){
 }
 
 // --- president storyline --------------------------------------------------
-const farCell=(cs)=>{let b=null,bd=-1;for(const [r,c] of empties()){const d=Math.min(...cs.map(([a,x])=>Math.abs(a-r)+Math.abs(x-c)),99)+Math.random()*3;if(d>bd){bd=d;b=[r,c];}}return b;};
+const farCell=(cs)=>{let b=null,bd=-1;for(const [r,c] of empties()){const d=Math.min(...cs.map(([a,x])=>Math.abs(a-r)+Math.abs(x-c)),99)+RND()*3;if(d>bd){bd=d;b=[r,c];}}return b;};
 const sprMove=async(p,from,to)=>{const cur=G.b[IX(from[0],from[1])];if(cur!==p||G.b[IX(to[0],to[1])])return;
   if(AN_OK()){p.hide=true;const e=mkClone(p,from[0],from[1]);G.b[IX(to[0],to[1])]=p;G.b[IX(from[0],from[1])]=null;render();await glide(e,from,to,450,'slide');e.remove();p.hide=false;}
   else{G.b[IX(to[0],to[1])]=p;G.b[IX(from[0],from[1])]=null;}render();};
@@ -3041,6 +3067,8 @@ async function debateScene(){
   X.lock=false;
 }
 async function storyUpkeep(mover){
+  try{if(NETPSY()&&X.giant){giantTick();if(X.giant)giantTick();}}catch(err){console.error(err);}
+  if(X.lq&&X.lq.length){const q=X.lq;X.lq=[];for(const f of q)try{if(typeof f==='function')f();}catch(err){}}
   try{if(typeof epiUpkeep==='function')await epiUpkeep(mover);if(typeof invasionTurn==='function')await invasionTurn(mover);if(typeof helpersTurn==='function'){await helpersTurn(mover);await leaversTurn();}}catch(err){console.error(err);}
   if(X.story&&!pieces(p=>p.prez||p.rival).length){X.story=null;}
   if(X.crime>0){X.crime--;if(chance(.5)){const ps=pieces(p=>p.t!=='K'&&p.t!=='D'&&!p.aura&&!p.away);
@@ -3054,7 +3082,7 @@ async function storyUpkeep(mover){
       // president flees (queen + knight)
       const cands=[];for(const [a,b] of KDIRS)for(let k=1;k<=3;k++){const r=pz.r+a*k,c=pz.c+b*k;if(!inb(r,c)||G.b[IX(r,c)]||VOIDS[IX(r,c)])break;cands.push([r,c]);}
       for(const [a,b] of [[1,2],[2,1],[-1,2],[-2,1],[1,-2],[2,-1],[-1,-2],[-2,-1]]){const r=pz.r+a,c=pz.c+b;if(inb(r,c)&&!G.b[IX(r,c)]&&!VOIDS[IX(r,c)])cands.push([r,c]);}
-      let best=null,bs=-1;for(const [r,c] of cands){let sc=Math.max(Math.abs(r-rv.r),Math.abs(c-rv.c))+((r===rv.r||c===rv.c)?-4:0)+Math.random()*1.5;if(sc>bs){bs=sc;best=[r,c];}}
+      let best=null,bs=-1;for(const [r,c] of cands){let sc=Math.max(Math.abs(r-rv.r),Math.abs(c-rv.c))+((r===rv.r||c===rv.c)?-4:0)+RND()*1.5;if(sc>bs){bs=sc;best=[r,c];}}
       if(best&&chance(.8))await sprMove(pz.p,[pz.r,pz.c],best);
       const P=pieces(p=>p.prez&&!p.helper)[0],R=pieces(p=>p.rival&&!p.helper)[0];if(!P||!R)return;
       // rival: rook that can jump
@@ -3080,13 +3108,13 @@ async function catchScene(R,P){
       await shootAt([s[0],s[1]],[R.r,R.c]);impact(R.r,R.c,2);sparks(R.r,R.c,22,'#ff4d4d',2);}
     G.b[IX(R.r,R.c)]=null;logX('🔫 A second president appeared and shot the rival.');banner('🏛 THE PRESIDENT SURVIVES','peace continues');
     X.peace=Math.max(X.peace,2*NP+2);sync();X.story.phase='done';render();await sleep(800);
-    setTimeout(()=>{for(const {r,c} of pieces(p=>p.prez&&!p.helper)){ring(r,c,1.2,'#fff',500);G.b[IX(r,c)]=null;}X.story=null;render();},4200);
+    netLater(()=>{for(const {r,c} of pieces(p=>p.prez&&!p.helper)){ring(r,c,1.2,'#fff',500);G.b[IX(r,c)]=null;}X.story=null;render();},4200);
   }else{
     shake(700,6);sfx('chomp');say(R.r,R.c,'NOM NOM NOM.',true,1800);ghost(P.r,P.c,'bite',pp);G.b[IX(P.r,P.c)]=null;render();await sleep(1400);
     rp.prez=true;rp.evil=true;delete rp.rival;delete rp.mad;rp.col=pp.col;sparks(R.r,R.c,30,'#ffd23f',2.4);vignette('#ff2020',1500);render();
     say(R.r,R.c,'I am the president now. Rules? What rules.',true,3000);
     X.peace=0;sync();X.crime=24;banner('🚨 CRIME WAVE!','captures are back, and so is everything else');logX('🚨 The rival ate the president. Anything goes now.');X.story.phase='done';
-    await sleep(1800);setTimeout(()=>{for(const {r,c} of pieces(p=>p.prez&&!p.helper)){G.b[IX(r,c)]=null;}X.story=null;render();},12000);
+    await sleep(1800);netLater(()=>{for(const {r,c} of pieces(p=>p.prez&&!p.helper)){G.b[IX(r,c)]=null;}X.story=null;render();},12000);
   }
   X.lock=false;
 }
@@ -3114,7 +3142,7 @@ const CAS_SVG=(res)=>{const col=res==='W'?'#f4f4f4':res==='R'?'#d9382f':res==='B
 async function ev_casino(){const s=place('casino',{t:26+rnd(8)});if(!s)return;banner('🎰 CASINO opened!','bet a piece. Red, black… or white.');sfx('bell');ring(s[0],s[1],1.4,'#ffd23f',800);render();await sleep(600);}
 const CAS_TYPES=['P','P','O','N','B','R','I','S','L','V','A','C','Q'];
 function casSpawn(mover,types){
-  const e=empties().sort((a,b)=>adv(mover,a[0],a[1])-adv(mover,b[0],b[1])+(Math.random()-.5)*2.5);
+  const e=sortN(empties(),a=>adv(mover,a[0],a[1])+RND()*2.5);
   let n=0;for(const t of types){const sp=e.shift();if(!sp)break;G.b[IX(sp[0],sp[1])]={t,c:mover,moved:true};ring(sp[0],sp[1],1,pcol(mover),500);sparks(sp[0],sp[1],8,'#ffd23f',1.2);n++;}
   render();return n;
 }
@@ -3124,9 +3152,10 @@ async function casJail(mover){
   for(let i=0;i<n;i++){const d=s.splice(rnd(s.length),1)[0];d.p.cage=12+rnd(6);k++;try{await cageDrop(d.r,d.c);}catch(e){}render();}
   return k;
 }
-async function casinoVisit(actor,dest,mover){
+async function casinoVisit(actor,dest,mover){const pv=ASKWHO;ASKWHO=mover;try{return await casinoVisit0(actor,dest,mover);}finally{ASKWHO=pv;}}
+async function casinoVisit0(actor,dest,mover){
   X.cas=X.cas||{loss:{},ban:{}};const cs=X.cas;cs.loss[mover]=cs.loss[mover]||0;
-  const human=!isBot(mover);
+  const human=!isBotX(mover);
   if(cs.ban[mover]){say(dest[0],dest[1],'Bouncer: you are BANNED.',false,2000);if(human){sfx('fall');logX('🚫 The bouncer blocked a banned player from the casino.');}await sleep(500);return;}
   const mine=()=>pieces(q=>q.c===mover&&q.t!=='K'&&!q.aura&&!q.away&&!(q.cage>0)&&!q.prez);
   let rounds=0;
@@ -3344,7 +3373,7 @@ async function evilHelp(h,mover){
   const H=h.helper;if(mover!==H.o||G.over)return;
   const foes=foesOf(H.o);if(!foes.length||!chance(.75))return;
   if((foes.length>=8&&H.cool<=0)||(foes.length>=4&&H.cool<=0&&chance(.06))){await tankScene(h);return;}
-  const t=chance(.45)?pick(foes):foes.slice().sort((a,b)=>(PV(b.p.t)-PV(a.p.t))+(Math.random()-.5)*4)[0];
+  const t=chance(.45)?pick(foes):sortN(foes.slice(),a=>-PV(a.p.t)+RND()*4)[0];
   const hp=where(h);if(!hp)return;
   say(hp[0],hp[1],pick([P6.shootE1,P6.shootE2,P6.shootE3,P6.shootE4]),false,1600);
   await shootAt(hp,[t.r,t.c]);
@@ -3363,7 +3392,7 @@ async function tankScene(h){
   let outcome='';
   for(let v=0;v<5&&!G.over;v++){
     const foes=foesOf(H.o);if(!foes.length)break;
-    foes.sort(()=>Math.random()-.5);const fl=foes.slice(0,Math.min(10,foes.length));
+    shuf(foes);const fl=foes.slice(0,Math.min(10,foes.length));
     fl.forEach(f=>f.p.flag=true);render();sfx('ding');
     say(fl[0].r,fl[0].c,pick([P6.surr1,P6.surr2,P6.surr3,P6.surr4,P6.surr5,P6.surr6]),false,2200);
     if(fl[1])say(fl[1].r,fl[1].c,pick([P6.surr1,P6.surr2,P6.surr3,P6.surr4,P6.surr5,P6.surr6]),false,2200);
@@ -3447,9 +3476,9 @@ const PROIE=p=>p&&p.c<NP&&p.t!=='K'&&!p.away&&!p.aura&&!p.hide;
 async function spawnEmperor(){
   const E=empties();if(E.length<6)return false;
   let best=null;
-  const cand=E.slice().sort(()=>Math.random()-.5).slice(0,40).map(e=>({e,n:E.filter(x=>cheb(x,e)<=2).length})).sort((a,b)=>b.n-a.n);
+  const cand=shuf(E.slice()).slice(0,40).map(e=>({e,n:E.filter(x=>cheb(x,e)<=2).length})).sort((a,b)=>b.n-a.n);
   best=cand[0].e;
-  const cells=E.filter(x=>cheb(x,best)<=3).sort((a,b)=>cheb(a,best)-cheb(b,best)||Math.random()-.5).slice(0,7);
+  const cells=sortN(E.filter(x=>cheb(x,best)<=3),x=>cheb(x,best)+RND()*.5).slice(0,7);
   if(cells.length<4)return false;
   const used=[...document.querySelectorAll('.sq .ico')].length;
   const tcols=Array.from({length:NP},(_,i)=>{try{return pcol({c:i});}catch(e){return '';}});
@@ -3485,7 +3514,7 @@ async function emperorAct(){
     if(X.items[IX(r,c)]&&X.items[IX(r,c)].blocks)break;mv.push({r,c});}
   const dq=(r,c)=>qs.length?Math.min(...qs.map(q=>cheb([r,c],[q.r,q.c]))):0;
   const myK=armyList();
-  const sc=m=>{let s=Math.random()*40;
+  const sc=m=>{let s=RND()*40;
     if(m.cap){s+=PVAL(m.cap)*.6;if(m.cap.t==='Q')s+=4000;}
     s-=dq(m.r,m.c)*55;
     const dg=m.cap&&m.cap.t==='Q'?0:dangerAt(pos,[m.r,m.c],em);s-=dg*650;
@@ -3494,7 +3523,7 @@ async function emperorAct(){
   const qgrab=mv.find(m=>m.cap&&m.cap.t==='Q');
   if(qgrab){await emperorGrab(pos,qgrab);return;}
   if(targets.length&&chance(.55)){
-    const t=targets.sort((a,b)=>(a.p.t==='Q'?-1:0)-(b.p.t==='Q'?-1:0)||PVAL(b.p)-PVAL(a.p)||Math.random()-.5)[0];
+    const t=sortN(targets,a=>(a.p.t==='Q'?-1e6:0)-PVAL(a.p)+RND()*.5)[0];
     say(pos[0],pos[1],pick([P7.fire1,P7.fire2,P7.fire3]),false,1800);
     sfx('boom');
     if(AN_OK()){const fb=mkEl('proj fb',SVGS.flame,pos[0],pos[1],.7,.8);fb.style.zIndex=9;await glide(fb,pos,[t.r,t.c],520,'slide');fb.remove();}
@@ -3517,7 +3546,7 @@ async function emperorGrab(pos,m){
 }
 async function burnHalf(r0,r1){
   const cells=[];for(let r=0;r<N;r++)for(let c=0;c<N;c++)if(okSq(r,c))cells.push([r,c]);
-  cells.sort(()=>Math.random()-.5);const half=cells.slice(0,cells.length>>1);
+  shuf(cells);const half=cells.slice(0,cells.length>>1);
   half.forEach(([r,c])=>fireAt(r,c,2200));
   await sleep(1300);
   let n=0;for(const [r,c] of half)if(burnCell(r,c))n++;
@@ -3531,7 +3560,7 @@ async function knightAct(){
   const opts=[];
   for(const [a,b] of KNOFF){const r=pos[0]+a,c=pos[1]+b;if(!okSq(r,c))continue;const t=G.b[IX(r,c)];
     if(t&&!PROIE(t))continue;if(!t&&X.items[IX(r,c)]&&X.items[IX(r,c)].blocks)continue;
-    let s=Math.random()*40;
+    let s=RND()*40;
     if(t){s+=PVAL(t)*.8;if(t.t==='Q')s+=1500;}
     if(ep){const d=cheb([r,c],ep);s-=Math.max(0,d-2)*55;}
     s-=dangerAt(pos,[r,c],k)*(t?PVAL(t)*.5:260);
@@ -3671,7 +3700,8 @@ function applyMed(kind,actor,dest){
 }
 function openMedShop(mover,actor,dest){
   X.items[IX(dest[0],dest[1])]=null;
-  if(isBot(mover)){
+  if(netSide(mover)==='remote')return netRemoteShop(mover,dest,v=>{const it=MSHOP().find(i=>i.id===v);if(it&&X.coins[mover]>=it.price){X.coins[mover]-=it.price;applyMed(it.kind,actor,dest);render();}});
+  if(isBotX(mover)){
     const aff=MSHOP().filter(i=>i.price<=X.coins[mover]);
     if(aff.length){const pref=actor&&actor.sick?['tonic','syr','mask','cillin']:['mask'];const it=aff.find(i=>pref.includes(i.id))||pick(aff);X.coins[mover]-=it.price;applyMed(it.kind,actor,dest);}
     else say(dest[0],dest[1],P8.noMoney,false,1800);
@@ -3685,12 +3715,12 @@ function openMedShop(mover,actor,dest){
       <p class="fine">${P8.shopFine}</p></div>`;
     };
     draw();el.classList.add('on');
-    const close=()=>{el.classList.remove('on');X.modal=false;el.onclick=null;render();res();};
+    const close=()=>{el.classList.remove('on');X.modal=false;el.onclick=null;if(NETPSY())netAct({close:1});render();res();};
     el.onclick=e=>{
       if(e.target.id==='shopX'||e.target===el){close();return;}
       const b=e.target.closest('button[data-id]');if(!b)return;
       const it=MSHOP().find(i=>i.id===b.dataset.id);if(!it||X.coins[mover]<it.price)return;
-      X.coins[mover]-=it.price;applyMed(it.kind,actor,dest);msg=P8.bought;render();draw();
+      if(NETPSY())netAct({buy:it.id});X.coins[mover]-=it.price;applyMed(it.kind,actor,dest);msg=P8.bought;render();draw();
     };
   });
 }
@@ -3709,7 +3739,7 @@ async function ev_epidemic(){
   X.epi={born:X.ply};
   say(r,c,pick([P8.ill1,P8.ill2,P8.ill3]),true,2400);await sleep(900);
   // cough on 2-4 random pieces anywhere
-  const vic=solid().sort(()=>Math.random()-.5).slice(0,2+rnd(3));
+  const vic=shuf(solid()).slice(0,2+rnd(3));
   for(const v of vic){
     if(AN_OK()){const g=mkEl('cgh',SVGS.cough,r,c,.8);g.style.zIndex=8;await glide(g,[r,c],[v.r,v.c],480,'slide');g.remove();}
     sfx('whack');infect(v.p,v.r,v.c);render();
@@ -3839,7 +3869,7 @@ async function coffinDance(){
 EVENTS.push(['epidemic',2.4,()=>!X.epi&&!X.future&&!X.emp&&!X.dance&&solid().length>=10,ev_epidemic]);
 // ===== v9: accounts and online 2-player games (Firebase, or a local mock for tests) =====
 const NETCFG={"apiKey":"AIzaSyDAvSfxiPidAanfqzJpIflQmOQ-Ho8uaMw","authDomain":"messchess.firebaseapp.com","projectId":"messchess","storageBucket":"messchess.firebasestorage.app","messagingSenderId":"124085560598","appId":"1:124085560598:web:8b15568a75c258e4885c37"};
-const NETBUILD='17 Dec 20:21';
+const NETBUILD='17 Dec 23:03';
 const NETMOCK=!!window.NETMOCK;
 const NET={user:null,prof:null,code:null,room:null,moves:[],expect:0,view:'home',tab:'in',err:'',busy:false,hist:[],unsubs:[],done:false,B:null,me:0,resigned:null};
 const AVOWELS='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -3965,7 +3995,7 @@ function netRender(){
     const p=NET.prof||{rating:1000,wins:0,losses:0,draws:0};
     h+=`<div class="prof" style="flex-wrap:wrap"><b>${esc(NET.user.name||'')}${NET.user.anon?' <small>(Guest)</small>':''}</b><span>Rating: <b>${p.rating}</b></span></div><div style="opacity:.8;font-size:14px">Wins: ${p.wins} · Losses: ${p.losses} · Draws: ${p.draws}</div>`;
     if(NET.user.anon){h+='<div class="row"><button id="nSave">Save my account</button></div>';if(NET.saving)h+='<label>Username</label><input id="nName" maxlength="16"><label>Email</label><input id="nMail" type="email"><label>Password</label><input id="nPw" type="password"><div class="row"><button class="go" id="nSaveGo">Save my account</button></div>';}
-    h+=`<div class="err">${esc(NET.err)}</div><h4 style="margin:12px 0 0">Create room</h4><div class="row" style="margin-top:6px"><button class="go" id="nMk1">Modded chess</button><button class="go" id="nMk2">Classic chess</button></div>
+    h+=`<div class="err">${esc(NET.err)}</div><h4 style="margin:12px 0 0">Create room</h4><div style="font-size:13px;opacity:.8">${$('cPsy').checked?'🌀 Psycho Mode: ON':'Psycho Mode: OFF'} <small>(the switch under the board)</small></div><div class="row" style="margin-top:6px"><button class="go" id="nMk1">Modded chess</button><button class="go" id="nMk2">Classic chess</button></div>
     <label>Room code</label><input id="nCode" maxlength="5" style="text-transform:uppercase;letter-spacing:4px"><div class="row"><button class="go" id="nJoin">Join room</button></div>
     <div class="row"><button id="nTop">🏆 Top players</button></div><h4 style="margin:14px 0 4px">Recent games</h4>`;
     h+=NET.hist.length?NET.hist.map(g=>`<div class="hl"><span class="${g.res[0].toUpperCase()}">${g.res==='win'?'Win':g.res==='loss'?'Loss':'Draw'}</span><span>vs ${esc(g.opp)} (${g.oppRating})</span><span>${g.delta>0?'+':''}${g.delta}</span></div>`).join(''):'<div style="opacity:.6">No games yet.</div>';
@@ -4007,7 +4037,8 @@ if($('bOnline'))$('bOnline').onclick=()=>{netOpen();netInit();};
 function netLeaveRoom(){NET.unsubs.forEach(f=>{try{f();}catch(e){}});NET.unsubs=[];if(NET.code&&NET.view==='wait')NET.B.closeRoom(NET.code,'done');NET.code=null;}
 async function netCreate(mode){
   const f=Math.random()<.5?0:1;   // position of the host in the turn order (the coin)
-  const code=await NET.B.createRoom({host:NET.user.uid,hostName:NET.user.name,hostRating:(NET.prof||{}).rating||1000,mode,f});
+  const psy=!!$('cPsy').checked,seed=(Math.random()*4294967296)|0;
+  const code=await NET.B.createRoom({host:NET.user.uid,hostName:NET.user.name,hostRating:(NET.prof||{}).rating||1000,mode,f,psy,seed});
   NET.code=code;NET.view='wait';NET.me=0;NET.unsubs.push(NET.B.watchRoom(code,r=>{if(r&&r.status==='playing'&&r.guest&&!NET.started)netStart(r);}));
 }
 async function netJoin(code){
@@ -4021,12 +4052,16 @@ function netStart(r){
   NET.opp={name:host?r.guestName:r.hostName,rating:host?r.guestRating:r.hostRating};NET.myRating=(NET.prof||{}).rating||1000;
   NET.room=r;NET.view='game';netClose();NET.oppVal=null;NET.oppAt=Date.now();NET.pingStop=false;
   try{localStorage.setItem('mc_room',JSON.stringify({code:NET.code,uid:NET.user.uid}));}catch(e){}
-  $('sMode').value=r.mode;$('cSpec').checked=false;$('cPsy').checked=false;
+  NET.prevPsy=$('cPsy').checked;
+  $('sMode').value=r.mode;$('cSpec').checked=false;$('cPsy').checked=!!r.psy;
+  NSEED=r.psy?(r.seed|0):null;NET.snapSid=0;NET.pendingSnap=null;NET.needSent=null;NET.pushSnap=false;NET.served=-1;NET.actWait=null;NET.oppSt=null;
   G.online=true;G.rseat=1-NET.me;G.forceF=r.f;
   NET.unsubs.forEach(f=>{try{f();}catch(e){}});NET.unsubs=[];
   reset();G.flip=NET.me===1;render();
   NET.unsubs.push(NET.B.watchMoves(NET.code,list=>{NET.moves=list;}));
-  NET.unsubs.push(NET.B.watchRoom(NET.code,rr=>{if(rr){const v=rr[NET.me===0?'guestSeen':'hostSeen'];if(v!==NET.oppVal){NET.oppVal=v;NET.oppAt=Date.now();}}if(rr&&rr.status==='done'&&rr.forfeit&&!G.over&&!NET.done&&!NET.forfeiting){const lost=rr.forfeit===NET.user.uid?NET.me:1-NET.me;NET.resigned=lost;netEndByResign(lost,true);G.msg=pname(1-lost)+' wins — '+(lost===NET.me?'you left the game':'your opponent left the game');render();}
+  NET.unsubs.push(NET.B.watchRoom(NET.code,rr=>{if(rr){const v=rr[NET.me===0?'guestSeen':'hostSeen'];if(v!==NET.oppVal){NET.oppVal=v;NET.oppAt=Date.now();}NET.oppSt=rr[NET.me===0?'guestSt':'hostSt']||null;
+      if(NET.me===1&&rr.snap&&rr.snapSid>(NET.snapSid||0)){NET.snapSid=rr.snapSid;NET.pendingSnap=rr.snap;}
+      if(NET.me===0&&rr.needSnap!=null&&rr.needSnap>NET.served)NET.pushSnap=rr.needSnap;}if(rr&&rr.status==='done'&&rr.forfeit&&!G.over&&!NET.done&&!NET.forfeiting){const lost=rr.forfeit===NET.user.uid?NET.me:1-NET.me;NET.resigned=lost;netEndByResign(lost,true);G.msg=pname(1-lost)+' wins — '+(lost===NET.me?'you left the game':'your opponent left the game');render();}
     if(rr&&rr.status==='done'&&!rr.forfeit&&!G.over&&!NET.done&&rr.leftBy&&rr.leftBy!==NET.user.uid){NET.resigned=1-NET.me;netEndByResign(1-NET.me,true);}}));
   netBar();
 }
@@ -4034,11 +4069,12 @@ function netBar(){
   let b=$('netbar');if(!b){b=document.createElement('div');b.id='netbar';$('score').parentNode.insertBefore(b,$('score'));b.onclick=e=>{if(e.target.id==='nbRes')netResign();if(e.target.id==='nbLeave')netExit();};}
   if(!G.online){b.classList.remove('on');return;}
   b.classList.add('on');
-  b.innerHTML=`<span>🌐 <b>${esc(NET.opp.name||'')}</b> (${NET.opp.rating||1000})</span>`+(G.over?'<button id="nbLeave">Leave game</button>':'<button id="nbRes">Resign</button>');
+  b.innerHTML=`<span>🌐 <b>${esc(NET.opp.name||'')}</b> (${NET.opp.rating||1000})${NETPSY()?' · 🌀':''}</span>`+(G.over?'<button id="nbLeave">Leave game</button>':'<button id="nbRes">Resign</button>');
 }
 function netExit(){
   NET.unsubs.forEach(f=>{try{f();}catch(e){}});NET.unsubs=[];if(NET.code)NET.B.closeRoom(NET.code,'done');
-  NET.code=null;NET.started=false;G.online=false;G.forceF=null;G.rseat=null;netBar();reset();
+  NET.code=null;NET.started=false;G.online=false;G.forceF=null;G.rseat=null;NSEED=null;if(NET.actWait){const w=NET.actWait;NET.actWait=null;w({a:0,close:1});}
+  if(NET.prevPsy!=null)$('cPsy').checked=NET.prevPsy;netBar();reset();
 }
 async function netResign(){
   if(!G.online||G.over)return;
@@ -4052,7 +4088,7 @@ function netEndByResign(loserSeat,theyLeft){
 // called by commit() for my own moves
 function netSend(m){
   if(!G.online||!NET.B)return;
-  NET.B.sendMove(NET.code,{n:NET.expect++,by:NET.user.uid,fr:m.fr,fc:m.fc,tr:m.tr,tc:m.tc,promo:m.promoTo||null}).catch(e=>console.error(e));
+  NET.B.sendMove(NET.code,{n:NET.expect++,by:NET.user.uid,fr:m.fr,fc:m.fc,tr:m.tr,tc:m.tc,promo:m.promoTo||null,k:m.kind||null,h:NETPSY()?netHash():null}).catch(e=>console.error(e));
 }
 // remote moves are applied when the board is ready for them
 setInterval(()=>{
@@ -4060,10 +4096,22 @@ setInterval(()=>{
     if(!G.online||!NET.B||!NET.moves)return;
     const mv=NET.moves.find(x=>x.n===NET.expect);if(!mv||mv.by===NET.user.uid)return;
     if(mv.resign){NET.expect++;netEndByResign(1-NET.me,false);return;}
-    if(G.over||G.anim||G.busy||G.turn!==G.rseat||!G.legal||!G.legal.length)return;
-    const q=G.legal.find(l=>l.fr===mv.fr&&l.fc===mv.fc&&l.tr===mv.tr&&l.tc===mv.tc);
-    if(!q){console.error('remote move not legal',mv);return;}
-    NET.expect++;commit(Object.assign({},q,{promoTo:mv.promo||undefined}));
+    if(mv.act===undefined&&NET.actWait){const w=NET.actWait;NET.actWait=null;NET.waitT=0;w({a:0,close:1});return;}  // boards disagree: let the event finish, the hash check fixes the rest
+    if(mv.act!==undefined){
+      if(NET.actWait){const w=NET.actWait;NET.actWait=null;NET.waitT=0;NET.expect++;w(mv.act);return;}
+      // actions taken before a move: detonating a bomb, a dimension move
+      if((mv.act.bomb||mv.act.dim)&&!G.over&&!G.anim&&!G.busy&&!X.lock&&!X.modal&&G.turn===G.rseat){
+        NET.expect++;netNoVis(()=>{if(mv.act.bomb)detonate(mv.act.bomb);else netDimFree(mv.act.dim);});}
+      return;
+    }
+    if(G.over||G.anim||G.busy||G.turn!==G.rseat||!G.legal||!G.legal.length||(X.on&&(X.lock||X.modal)))return;
+    if(NETPSY()&&mv.h!=null&&mv.h!==netHash()){
+      if(NET.me===1){if(NET.needSent!==mv.n){NET.needSent=mv.n;NET.B.ping(NET.code,'needSnap',mv.n);netSyncNote();}return;}
+      NET.pushSnap=mv.n;   // host: keep going, then send our board to the guest
+    }
+    const q=G.legal.find(l=>l.fr===mv.fr&&l.fc===mv.fc&&l.tr===mv.tr&&l.tc===mv.tc&&(mv.k===undefined||(l.kind||null)===mv.k));
+    if(!q){console.error('remote move not legal',mv);if(NETPSY()&&NET.me===0){NET.expect++;NET.pushSnap=mv.n;}return;}
+    NET.expect++;netNoVis(()=>commit(Object.assign({},q,{promoTo:mv.promo||undefined})));
   }catch(e){console.error(e);}
 },180);
 // result bookkeeping: ratings and history, once per game
@@ -4073,7 +4121,8 @@ setInterval(async()=>{
     NET.done=true;netBar();
     let res;
     if(NET.resigned!=null)res=NET.resigned===NET.me?'loss':'win';
-    else if(/Checkmate/.test(G.msg))res=(1-G.turn)===NET.me?'win':'loss';
+    else if(G.msg.includes(pname(NET.me)+' wins'))res='win';
+    else if(G.msg.includes(pname(1-NET.me)+' wins'))res='loss';
     else res='draw';
     const score=res==='win'?1:res==='loss'?0:.5,opp=NET.opp.rating||1000,nr=eloNext(NET.myRating,opp,score);
     const p=NET.prof||{rating:1000,wins:0,losses:0,draws:0,games:0};
@@ -4092,6 +4141,7 @@ const FORFEIT_MS=window.NETFORFEIT_MS||180000;
 setInterval(()=>{try{
   if(!G.online||!NET.B||G.over||NET.pingStop)return;
   NET.B.ping(NET.code,NET.me===0?'hostSeen':'guestSeen',Date.now());
+  if(NETPSY())NET.B.ping(NET.code,NET.me===0?'hostSt':'guestSt',{x:NET.expect,w:NET.actWait?1:0,d:NET.deciding?1:0,m:(G.turn===G.rseat&&!NET.actWait)?1:0});
 }catch(e){}},Math.min(15000,FORFEIT_MS/4));
 setInterval(async()=>{try{
   if(!G.online||!NET.B||G.over||NET.done||NET.forfeiting)return;
@@ -4119,6 +4169,93 @@ async function netPending(){
     }else if(r.status==='done')localStorage.removeItem('mc_room');
   }catch(e){console.error(e);}
 }
+
+// ===== online Psycho Mode: shared dice, synced choices, self-healing =====
+// timers and animation frames are visual: they use the normal random so they don't shift the shared dice
+(function(){
+  const wrap=f=>function(){const pv=VIS;VIS=true;try{return f.apply(this,arguments);}finally{VIS=pv;}};
+  const st=window.setTimeout,si=window.setInterval,ra=window.requestAnimationFrame;
+  window.setTimeout=function(f,ms,...a){return st(typeof f==='function'?wrap(f):f,ms,...a);};
+  window.setInterval=function(f,ms,...a){return si(typeof f==='function'?wrap(f):f,ms,...a);};
+  if(ra)window.requestAnimationFrame=function(f){return ra(wrap(f));};
+})();
+function netNoVis(f){const pv=VIS;VIS=false;try{return f();}finally{VIS=pv;}}
+function netAct(v){
+  if(!G.online||!NET.B||!NETPSY())return;
+  NET.B.sendMove(NET.code,{n:NET.expect++,by:NET.user.uid,act:v}).catch(e=>console.error(e));
+}
+function netWait(){return new Promise(r=>{NET.actWait=r;NET.waitT=Date.now();});}
+function netHash(){
+  let s=G.turn+'|'+N+'|';for(const p of G.b)s+=p?p.t+p.c:'.';
+  if(X.on){s+='|'+X.coins.join(',')+'|';for(const i of X.items)s+=i?i.type[0]:'.';}
+  let h=0;for(let i=0;i<s.length;i++)h=(h*31+s.charCodeAt(i))|0;return h;
+}
+async function netRemoteShop(mover,dest,onBuy){
+  X.modal=true;banner('🛒 Opponent is shopping…','');render();
+  try{while(true){const v=await netWait();if(!v||v.close)break;if(v.buy)onBuy(v.buy);}}finally{X.modal=false;}
+  render();
+}
+async function netDimApply(v,col){
+  const d=X.dims[v.i];if(!d)return;
+  const mv=dimMoves(d,col).find(m=>m.fr===v.fr&&m.fc===v.fc&&m.tr===v.tr&&m.tc===v.tc);
+  if(mv)await dimDo(d,mv,col);
+}
+async function netDimFree(v){
+  const col=G.turn;X.lock=true;
+  try{await netDimApply(v,col);}catch(e){console.error(e);}
+  X.dDone[col]=true;X.lock=false;X.dv=-1;render();
+}
+function netSyncNote(){try{banner('🔄 Out of sync','fixing the board…');}catch(e){}}
+// full state, used only when the two boards disagree
+function netState(){
+  const skip=new Set(['gel','gt','lock','modal','queue','snaps']);
+  const xs={};for(const k in X)if(!skip.has(k))xs[k]=X[k];
+  const rep=(k,v)=>{if(typeof Node!=='undefined'&&v instanceof Node)return undefined;if(typeof v==='function')return undefined;
+    if(v instanceof Uint8Array)return {__u8:Array.from(v)};if(v instanceof Set)return {__set:[...v]};if(v instanceof Map)return undefined;return v;};
+  return JSON.stringify({N,b:G.b,turn:G.turn,cap:G.cap,alive:G.alive,round:G.round,log:G.log.slice(-40),voids:VOIDS,X:xs,seed:NSEED,ally:typeof ALLY!=='undefined'?ALLY:false},rep);
+}
+function netApplyState(s){
+  const o=JSON.parse(s,(k,v)=>v&&v.__u8?Uint8Array.from(v.__u8):v&&v.__set?new Set(v.__set):v);
+  clearTimeout(X.gt);if(X.gel){X.gel.remove();X.gel=null;}
+  N=o.N;G.b=o.b;G.b.ep=null;G.turn=o.turn;G.cap=o.cap;G.alive=o.alive;G.round=o.round;if(o.log)G.log=o.log;
+  VOIDS=o.voids instanceof Uint8Array?o.voids:Uint8Array.from(o.voids||[]);
+  for(const k in o.X)X[k]=o.X[k];
+  NSEED=o.seed;try{ALLY=o.ally;}catch(e){}
+  try{PROMO=promoFor();}catch(e){}
+  G.sel=null;G.pending=null;G.flash=[];G.last=null;X.lock=false;X.modal=false;
+  try{placeGiant();}catch(e){}try{if(typeof refreshTitans==='function')refreshTitans();}catch(e){}
+  try{const d=$('dlg');d.classList.remove('on');$('shop').classList.remove('on');}catch(e){}
+  layout();startTurn();render();
+}
+setInterval(()=>{try{
+  if(!G.online||!NET.B||!NETPSY()||G.over)return;
+  const idle=!G.anim&&!G.busy&&!X.lock&&!X.modal;
+  // guest: take the host's board
+  if(NET.me===1&&NET.pendingSnap&&idle){
+    const o=JSON.parse(NET.pendingSnap);NET.pendingSnap=null;
+    netNoVis(()=>netApplyState(o.st));NET.expect=o.at;NET.needSent=null;logX('🔄 Board re-synced with your opponent.');
+  }
+  // host: send the board when asked, or after a mismatch
+  if(NET.me===0&&NET.pushSnap!==false&&NET.pushSnap!=null&&idle){
+    const at=NET.pushSnap;NET.pushSnap=false;NET.served=Math.max(NET.served,at);
+    let st;try{st=netState();}catch(e){console.error(e);return;}
+    NET.snapSid=(NET.snapSid||0)+1;
+    NET.B.closeRoom(NET.code,'playing',{snap:JSON.stringify({at:NET.expect,st}),snapSid:NET.snapSid});
+  }
+  // both sides think it's the other's move
+  {const o=NET.oppSt,me=idle&&!NET.actWait&&G.turn===G.rseat;
+   if(me&&o&&o.m&&o.x===NET.expect){if(!NET.mwT)NET.mwT=Date.now();else if(Date.now()-NET.mwT>20000){NET.mwT=0;
+     if(NET.me===0)NET.pushSnap=NET.expect;else{NET.needSent=NET.expect;NET.B.ping(NET.code,'needSnap',NET.expect+0.5+Math.random()*.4);}}}
+   else NET.mwT=0;}
+  // both waiting for each other for too long: give up the choice and re-sync
+  if(NET.actWait&&NET.waitT&&Date.now()-NET.waitT>30000){
+    const o=NET.oppSt;
+    if(o&&!o.d&&(o.w||o.m)&&Math.abs(o.x-NET.expect)<=1){
+      const w=NET.actWait;NET.actWait=null;NET.waitT=0;w({a:0,close:1});
+      if(NET.me===0)NET.pushSnap=NET.expect;else{NET.needSent=NET.expect;NET.B.ping(NET.code,'needSnap',NET.expect);}
+    }
+  }
+}catch(e){console.error(e);}},400);
 // ===== LANGUAGES (DOM-level translator: English text nodes are replaced by dictionary entries) =====
 // entry: [english, es, pt, fr, ru, de]   {} = captured variable, {s} = optional plural s, {1?a|b} / {1?a|b|c} = plural by group 1
 const LANGS=[['en','English'],['es','Español'],['pt','Português'],['fr','Français'],['ru','Русский'],['de','Deutsch']];
@@ -4667,6 +4804,14 @@ const I18N_D=[
 ["No ranked players yet.", "Aún no hay jugadores clasificados.", "Ainda sem jogadores classificados.", "Aucun joueur classé pour l'instant.", "Пока нет игроков в рейтинге.", "Noch keine Spieler in der Rangliste."],
 ["Loading…", "Cargando…", "Carregando…", "Chargement…", "Загрузка…", "Lädt…"],
 ["Back", "Atrás", "Voltar", "Retour", "Назад", "Zurück"],
+["Opponent is choosing…", "El rival está eligiendo…", "O oponente está escolhendo…", "L'adversaire choisit…", "Соперник выбирает…", "Der Gegner wählt…"],
+["Opponent is shopping…", "El rival está de compras…", "O oponente está fazendo compras…", "L'adversaire fait du shopping…", "Соперник делает покупки…", "Der Gegner kauft ein…"],
+["Out of sync", "Desincronizado", "Fora de sincronia", "Désynchronisé", "Рассинхронизация", "Nicht synchron"],
+["fixing the board…", "arreglando el tablero…", "corrigindo o tabuleiro…", "réparation du plateau…", "исправляем доску…", "Brett wird repariert…"],
+["Psycho Mode: ON", "Modo Psicópata: SÍ", "Modo Psicopata: LIGADO", "Mode Psycho : ACTIVÉ", "Режим психа: ВКЛ", "Psycho-Modus: AN"],
+["Psycho Mode: OFF", "Modo Psicópata: NO", "Modo Psicopata: DESLIGADO", "Mode Psycho : DÉSACTIVÉ", "Режим психа: ВЫКЛ", "Psycho-Modus: AUS"],
+["(the switch under the board)", "(el interruptor bajo el tablero)", "(o botão abaixo do tabuleiro)", "(l'interrupteur sous le plateau)", "(переключатель под доской)", "(der Schalter unter dem Brett)"],
+["Board re-synced with your opponent.", "Tablero resincronizado con tu rival.", "Tabuleiro ressincronizado com o oponente.", "Plateau resynchronisé avec l'adversaire.", "Доска синхронизирована с соперником.", "Brett mit dem Gegner neu synchronisiert."],
 // ---- end v10
 // ---- president storyline
 ["TOO MUCH BLOOD","DEMASIADA SANGRE","SANGUE DEMAIS","TROP DE SANG","СЛИШКОМ МНОГО КРОВИ","ZU VIEL BLUT"],
