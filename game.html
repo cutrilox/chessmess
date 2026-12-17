@@ -3839,7 +3839,7 @@ async function coffinDance(){
 EVENTS.push(['epidemic',2.4,()=>!X.epi&&!X.future&&!X.emp&&!X.dance&&solid().length>=10,ev_epidemic]);
 // ===== v9: accounts and online 2-player games (Firebase, or a local mock for tests) =====
 const NETCFG={"apiKey":"AIzaSyDAvSfxiPidAanfqzJpIflQmOQ-Ho8uaMw","authDomain":"messchess.firebaseapp.com","projectId":"messchess","storageBucket":"messchess.firebasestorage.app","messagingSenderId":"124085560598","appId":"1:124085560598:web:8b15568a75c258e4885c37"};
-const NETBUILD='17 Dec 20:10';
+const NETBUILD='17 Dec 20:21';
 const NETMOCK=!!window.NETMOCK;
 const NET={user:null,prof:null,code:null,room:null,moves:[],expect:0,view:'home',tab:'in',err:'',busy:false,hist:[],unsubs:[],done:false,B:null,me:0,resigned:null};
 const AVOWELS='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -3865,7 +3865,9 @@ function MockBackend(){
     watchRoom(code,f){let last='';const t=setInterval(()=>{const r=rd().rooms[code];const s=JSON.stringify(r?Object.assign({},r,{moves:0}):null);if(s!==last){last=s;f(r?Object.assign({},r,{moves:undefined}):null);}},150);return ()=>clearInterval(t);},
     async sendMove(code,mv){const d=rd();d.rooms[code].moves.push(mv);wr(d);},
     watchMoves(code,f){let n=-1;const t=setInterval(()=>{const r=rd().rooms[code];if(r&&r.moves.length!==n){n=r.moves.length;f(r.moves.slice());}},120);return ()=>clearInterval(t);},
-    async closeRoom(code,status){const d=rd();if(d.rooms[code]){d.rooms[code].status=status;wr(d);}},
+    async closeRoom(code,status,extra){const d=rd();if(d.rooms[code]){d.rooms[code].status=status;Object.assign(d.rooms[code],extra||{});wr(d);}},
+    async getRoom(code){const r=rd().rooms[code];return r?Object.assign({},r,{moves:undefined}):null;},
+    async ping(code,field,v){const d=rd();if(d.rooms[code]){d.rooms[code][field]=v;wr(d);}},
     async saveResult(uid,rec,upd,pub){const d=rd();const u=d.users[uid];Object.assign(u,upd);(d.hist[uid]=d.hist[uid]||[]).unshift(rec);wr(d);},
     async history(uid){return (rd().hist[uid]||[]).slice(0,10);},
     async updateName(uid,name){const d=rd();d.users[uid].name=name;wr(d);emit();},
@@ -3899,7 +3901,9 @@ function FirebaseBackend(cfg){
     watchRoom(code,f){return F.onSnapshot(room(code),s=>f(s.exists()?s.data():null));},
     async sendMove(code,mv){await F.setDoc(F.doc(db,'rooms',code,'moves',String(mv.n).padStart(4,'0')),mv);},
     watchMoves(code,f){const q=F.query(F.collection(db,'rooms',code,'moves'),F.orderBy('n'));return F.onSnapshot(q,s=>f(s.docs.map(d=>d.data())));},
-    async closeRoom(code,status){try{await F.updateDoc(room(code),{status});}catch(e){}},
+    async closeRoom(code,status,extra){try{await F.updateDoc(room(code),Object.assign({status},extra||{}));}catch(e){}},
+    async getRoom(code){const s=await F.getDoc(room(code));return s.exists()?s.data():null;},
+    async ping(code,field,v){try{await F.updateDoc(room(code),{[field]:v});}catch(e){}},
     async saveResult(uid,rec,upd,pub){await F.updateDoc(F.doc(db,'users',uid),upd);if(pub&&!pub.anon)await F.setDoc(F.doc(db,'leaderboard',uid),{name:pub.name,rating:upd.rating,wins:upd.wins,losses:upd.losses,draws:upd.draws,games:upd.games});await F.addDoc(F.collection(db,'users',uid,'games'),Object.assign({at:F.serverTimestamp()},rec));},
     async history(uid){const q=F.query(F.collection(db,'users',uid,'games'),F.orderBy('at','desc'),F.limit(10));const s=await F.getDocs(q);return s.docs.map(d=>d.data());},
     async updateName(uid,name){await F.updateDoc(F.doc(db,'users',uid),{name});cb&&cb(await toUser(auth.currentUser));},
@@ -3969,7 +3973,7 @@ function netRender(){
   }
   el.innerHTML=h+'<div style="opacity:.45;font-size:11px;margin-top:10px">Build '+NETBUILD+(NETCFG?'':' · no keys')+'</div></div>';
 }
-async function netProfile(){if(!NET.user)return;try{NET.prof=await NET.B.profile(NET.user.uid);NET.hist=await NET.B.history(NET.user.uid);}catch(e){}netRender();}
+async function netProfile(){if(!NET.user)return;try{NET.prof=await NET.B.profile(NET.user.uid);NET.hist=await NET.B.history(NET.user.uid);}catch(e){}netRender();if(!NET._pc){NET._pc=1;netPending().finally(()=>NET._pc=0);}}
 async function netInit(){
   if(NET.B||NET.busy)return;
   if(!NETCFG&&!NETMOCK){netRender();return;}
@@ -4015,13 +4019,15 @@ function netStart(r){
   if(NET.started)return;NET.started=true;NET.done=false;NET.resigned=null;NET.moves=[];NET.expect=0;
   const host=r.host===NET.user.uid;NET.me=host?0:1;
   NET.opp={name:host?r.guestName:r.hostName,rating:host?r.guestRating:r.hostRating};NET.myRating=(NET.prof||{}).rating||1000;
-  NET.room=r;NET.view='game';netClose();
+  NET.room=r;NET.view='game';netClose();NET.oppVal=null;NET.oppAt=Date.now();NET.pingStop=false;
+  try{localStorage.setItem('mc_room',JSON.stringify({code:NET.code,uid:NET.user.uid}));}catch(e){}
   $('sMode').value=r.mode;$('cSpec').checked=false;$('cPsy').checked=false;
   G.online=true;G.rseat=1-NET.me;G.forceF=r.f;
   NET.unsubs.forEach(f=>{try{f();}catch(e){}});NET.unsubs=[];
   reset();G.flip=NET.me===1;render();
   NET.unsubs.push(NET.B.watchMoves(NET.code,list=>{NET.moves=list;}));
-  NET.unsubs.push(NET.B.watchRoom(NET.code,rr=>{if(rr&&rr.status==='done'&&!G.over&&!NET.done&&rr.leftBy&&rr.leftBy!==NET.user.uid){NET.resigned=1-NET.me;netEndByResign(1-NET.me,true);}}));
+  NET.unsubs.push(NET.B.watchRoom(NET.code,rr=>{if(rr){const v=rr[NET.me===0?'guestSeen':'hostSeen'];if(v!==NET.oppVal){NET.oppVal=v;NET.oppAt=Date.now();}}if(rr&&rr.status==='done'&&rr.forfeit&&!G.over&&!NET.done&&!NET.forfeiting){const lost=rr.forfeit===NET.user.uid?NET.me:1-NET.me;NET.resigned=lost;netEndByResign(lost,true);G.msg=pname(1-lost)+' wins — '+(lost===NET.me?'you left the game':'your opponent left the game');render();}
+    if(rr&&rr.status==='done'&&!rr.forfeit&&!G.over&&!NET.done&&rr.leftBy&&rr.leftBy!==NET.user.uid){NET.resigned=1-NET.me;netEndByResign(1-NET.me,true);}}));
   netBar();
 }
 function netBar(){
@@ -4074,11 +4080,45 @@ setInterval(async()=>{
     const upd={rating:nr,wins:p.wins+(res==='win'?1:0),losses:p.losses+(res==='loss'?1:0),draws:p.draws+(res==='draw'?1:0),games:(p.games||0)+1};
     await NET.B.saveResult(NET.user.uid,{res,opp:NET.opp.name||'?',oppRating:opp,delta:nr-NET.myRating,mode:NET.room.mode},upd,{name:NET.user.name,anon:NET.user.anon});
     NET.B.closeRoom(NET.code,'done');
+    try{localStorage.removeItem('mc_room');}catch(e){}
     await netProfile();
   }catch(e){console.error(e);}
 },700);
 
 setTimeout(()=>{try{if((NETCFG||NETMOCK)&&!NET.B&&!NET.busy)netInit();}catch(e){}},2500);
+
+// ---- presence: 3 minutes without a sign of life from the opponent = they forfeit
+const FORFEIT_MS=window.NETFORFEIT_MS||180000;
+setInterval(()=>{try{
+  if(!G.online||!NET.B||G.over||NET.pingStop)return;
+  NET.B.ping(NET.code,NET.me===0?'hostSeen':'guestSeen',Date.now());
+}catch(e){}},Math.min(15000,FORFEIT_MS/4));
+setInterval(async()=>{try{
+  if(!G.online||!NET.B||G.over||NET.done||NET.forfeiting)return;
+  if(Date.now()-NET.oppAt<FORFEIT_MS)return;
+  NET.forfeiting=true;
+  const cur=await NET.B.getRoom(NET.code);if(!cur||cur.status==='done'){NET.forfeiting=false;return;}
+  const oppUid=NET.me===0?NET.room.guest:NET.room.host;
+  await NET.B.closeRoom(NET.code,'done',{forfeit:oppUid});
+  netEndByResign(1-NET.me,true);G.msg=pname(NET.me)+' wins — your opponent left the game';render();
+}catch(e){console.error(e);NET.forfeiting=false;}},Math.min(5000,FORFEIT_MS/4));
+// a player who left an unfinished game gets the loss next time they are online
+async function netPending(){
+  try{
+    if(!NET.user||!NET.B||NET.started)return;
+    const raw=localStorage.getItem('mc_room');if(!raw)return;
+    const o=JSON.parse(raw);if(o.uid!==NET.user.uid)return;
+    const r=await NET.B.getRoom(o.code);
+    if(!r){localStorage.removeItem('mc_room');return;}
+    if(r.status==='done'&&r.forfeit===NET.user.uid){
+      localStorage.removeItem('mc_room');
+      const host=r.host===NET.user.uid,opp=host?r.guestRating:r.hostRating,oppName=host?r.guestName:r.hostName;
+      const p=NET.prof||await NET.B.profile(NET.user.uid);const me=p.rating,nr=eloNext(me,opp||1000,0);
+      await NET.B.saveResult(NET.user.uid,{res:'loss',opp:oppName||'?',oppRating:opp||1000,delta:nr-me,mode:r.mode},{rating:nr,wins:p.wins,losses:p.losses+1,draws:p.draws,games:(p.games||0)+1},{name:NET.user.name,anon:NET.user.anon});
+      await netProfile();
+    }else if(r.status==='done')localStorage.removeItem('mc_room');
+  }catch(e){console.error(e);}
+}
 // ===== LANGUAGES (DOM-level translator: English text nodes are replaced by dictionary entries) =====
 // entry: [english, es, pt, fr, ru, de]   {} = captured variable, {s} = optional plural s, {1?a|b} / {1?a|b|c} = plural by group 1
 const LANGS=[['en','English'],['es','Español'],['pt','Português'],['fr','Français'],['ru','Русский'],['de','Deutsch']];
