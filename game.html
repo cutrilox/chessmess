@@ -3839,6 +3839,7 @@ async function coffinDance(){
 EVENTS.push(['epidemic',2.4,()=>!X.epi&&!X.future&&!X.emp&&!X.dance&&solid().length>=10,ev_epidemic]);
 // ===== v9: accounts and online 2-player games (Firebase, or a local mock for tests) =====
 const NETCFG={"apiKey":"AIzaSyDAvSfxiPidAanfqzJpIflQmOQ-Ho8uaMw","authDomain":"messchess.firebaseapp.com","projectId":"messchess","storageBucket":"messchess.firebasestorage.app","messagingSenderId":"124085560598","appId":"1:124085560598:web:8b15568a75c258e4885c37"};
+const NETBUILD='17 Dec 20:10';
 const NETMOCK=!!window.NETMOCK;
 const NET={user:null,prof:null,code:null,room:null,moves:[],expect:0,view:'home',tab:'in',err:'',busy:false,hist:[],unsubs:[],done:false,B:null,me:0,resigned:null};
 const AVOWELS='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -3879,7 +3880,7 @@ function FirebaseBackend(cfg){
   return {
     async init(){
       const [a,au,fs]=await Promise.all([import(base+'firebase-app.js'),import(base+'firebase-auth.js'),import(base+'firebase-firestore.js')]);
-      A=Object.assign({},a,au);F=fs;const app=a.initializeApp(cfg);auth=au.getAuth(app);db=fs.getFirestore(app);
+      A=Object.assign({},a,au);F=fs;const app=a.initializeApp(cfg);auth=au.initializeAuth(app,{persistence:[au.browserLocalPersistence,au.browserSessionPersistence]});db=fs.getFirestore(app);
       this._au=au;
     },
     onAuth(f){cb=f;this._au.onAuthStateChanged(auth,async u=>{fbUser=u;f(await toUser(u));});},
@@ -3947,7 +3948,7 @@ function netRender(){
   const el=$('online');if(!el.classList.contains('on'))return;
   let h='<div class="card"><button class="x" id="nX">✕</button><h3>🌐 Online play</h3>';
   if(NET.view==='top'&&NET.B){h+=topHTML();}
-  else if(!NET.B){h+='<p>Online play is not set up yet.</p>';}
+  else if(!NET.B){h+=NET.busy?'<p>Connecting…</p>':(NETCFG||NETMOCK)?'<p>Something went wrong. Try again.</p>':'<p>Online play is not set up yet.</p>';}
   else if(NET.busy&&!NET.user){h+='<p>Connecting…</p>';}
   else if(!NET.user){
     h+=`<div class="tabs"><button id="nTi" class="${NET.tab==='in'?'on':''}">Sign in</button><button id="nTu" class="${NET.tab==='up'?'on':''}">Create account</button></div>`;
@@ -3966,7 +3967,7 @@ function netRender(){
     h+=NET.hist.length?NET.hist.map(g=>`<div class="hl"><span class="${g.res[0].toUpperCase()}">${g.res==='win'?'Win':g.res==='loss'?'Loss':'Draw'}</span><span>vs ${esc(g.opp)} (${g.oppRating})</span><span>${g.delta>0?'+':''}${g.delta}</span></div>`).join(''):'<div style="opacity:.6">No games yet.</div>';
     h+='<div class="row"><button id="nOut">Sign out</button></div>';
   }
-  el.innerHTML=h+'</div>';
+  el.innerHTML=h+'<div style="opacity:.45;font-size:11px;margin-top:10px">Build '+NETBUILD+(NETCFG?'':' · no keys')+'</div></div>';
 }
 async function netProfile(){if(!NET.user)return;try{NET.prof=await NET.B.profile(NET.user.uid);NET.hist=await NET.B.history(NET.user.uid);}catch(e){}netRender();}
 async function netInit(){
@@ -3974,7 +3975,7 @@ async function netInit(){
   if(!NETCFG&&!NETMOCK){netRender();return;}
   NET.busy=true;netRender();
   try{
-    const B=NETMOCK?MockBackend():FirebaseBackend(NETCFG);await B.init();NET.B=B;
+    const B=NETMOCK?MockBackend():FirebaseBackend(NETCFG);await Promise.race([B.init(),new Promise((_,j)=>setTimeout(()=>j(new Error('timeout')),25000))]);NET.B=B;
     B.onAuth(async u=>{NET.user=u;NET.busy=false;NET.err='';if(u)await netProfile();else{NET.prof=null;NET.hist=[];}netRender();});
   }catch(e){console.error(e);NET.busy=false;NET.B=null;NET.err='';$('online').innerHTML='<div class="card"><button class="x" id="nX">✕</button><h3>🌐 Online play</h3><p>Something went wrong. Try again.</p></div>';}
 }
@@ -4076,6 +4077,8 @@ setInterval(async()=>{
     await netProfile();
   }catch(e){console.error(e);}
 },700);
+
+setTimeout(()=>{try{if((NETCFG||NETMOCK)&&!NET.B&&!NET.busy)netInit();}catch(e){}},2500);
 // ===== LANGUAGES (DOM-level translator: English text nodes are replaced by dictionary entries) =====
 // entry: [english, es, pt, fr, ru, de]   {} = captured variable, {s} = optional plural s, {1?a|b} / {1?a|b|c} = plural by group 1
 const LANGS=[['en','English'],['es','Español'],['pt','Português'],['fr','Français'],['ru','Русский'],['de','Deutsch']];
